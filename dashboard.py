@@ -480,13 +480,22 @@ elif page == "AI Forecast":
         marker=dict(size=8, color="#c9a84c"),
     ))
 
-    # Vertical divider at forecast start
-    fig.add_vline(
-        x=cutoff,
-        line_dash="dash",
-        line_color="#aaa",
-        annotation_text="Forecast starts",
-        annotation_position="top left",
+    # Vertical divider at forecast start — compatible with all Plotly versions
+    fig.add_shape(
+        type="line",
+        x0=cutoff, x1=cutoff,
+        y0=0, y1=1,
+        xref="x", yref="paper",
+        line=dict(color="#aaa", dash="dash", width=1.5),
+    )
+    fig.add_annotation(
+        x=cutoff, y=1,
+        xref="x", yref="paper",
+        text="Forecast starts",
+        showarrow=False,
+        xanchor="left",
+        font=dict(color="#888", size=11),
+        bgcolor="white",
     )
 
     fig.update_layout(
