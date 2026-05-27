@@ -3,8 +3,124 @@ import pandas as pd
 import plotly.express as px
 import plotly.graph_objects as go
 from datetime import datetime, timedelta
+from prophet import Prophet
+import numpy as np
+import os
 import warnings
 warnings.filterwarnings("ignore")
+
+# ─────────────────────────────────────
+#  AUTO DATA GENERATION
+#  Runs automatically on Streamlit Cloud
+#  if CSV files don't exist yet
+# ─────────────────────────────────────
+
+def generate_data():
+    """Generate sample sales data if not present."""
+    import random
+    random.seed(42)
+    np.random.seed(42)
+
+    products = {
+        "Rice (kg)":            {"base": 120, "unit": "kg"},
+        "Wheat Flour (kg)":     {"base": 60,  "unit": "kg"},
+        "Tomatoes (kg)":        {"base": 45,  "unit": "kg"},
+        "Onions (kg)":          {"base": 55,  "unit": "kg"},
+        "Green Chillies (kg)":  {"base": 20,  "unit": "kg"},
+        "Sunflower Oil (L)":    {"base": 35,  "unit": "L"},
+        "Sugar (kg)":           {"base": 40,  "unit": "kg"},
+        "Dal (Toor) (kg)":      {"base": 30,  "unit": "kg"},
+        "Potatoes (kg)":        {"base": 50,  "unit": "kg"},
+        "Eggs (tray)":          {"base": 25,  "unit": "tray"},
+    }
+
+    festivals = {
+        (1,14):1.8,(1,15):1.6,(3,25):1.5,(4,14):1.4,
+        (8,19):1.5,(10,2):1.6,(11,1):1.7,(11,12):1.4,(12,25):1.3,
+    }
+
+    start_date = datetime(2023, 1, 1)
+    end_date   = datetime(2024, 6, 30)
+    records    = []
+    current    = start_date
+
+    while current <= end_date:
+        salary_boost   = 1.3 if current.day <= 7 else 1.0
+        weekend_boost  = 1.2 if current.weekday() >= 5 else 1.0
+        festival_boost = festivals.get((current.month, current.day), 1.0)
+        summer_factor  = 0.85 if current.month in [4,5,6] else 1.0
+        monsoon_factor = 1.15 if current.month in [7,8,9] else 1.0
+
+        for product, info in products.items():
+            combined = (info["base"] * salary_boost * weekend_boost *
+                        festival_boost * summer_factor * monsoon_factor)
+            noise    = np.random.normal(1.0, 0.15)
+            final    = max(1, round(combined * noise, 1))
+            records.append({
+                "date": current.strftime("%Y-%m-%d"),
+                "product": product,
+                "qty_sold": final,
+                "unit": info["unit"],
+            })
+        current += timedelta(days=1)
+
+    df = pd.DataFrame(records)
+    df.to_csv("sales_data.csv", index=False)
+    return df
+
+
+def generate_forecast(sales_df):
+    """Run Prophet forecast if not present."""
+    ap_holidays = pd.DataFrame({
+        "holiday": ["Sankranti","Sankranti2","Ugadi","Vinayaka",
+                    "Dussehra","Diwali","Karthika","Christmas"],
+        "ds": pd.to_datetime([
+            "2023-01-14","2023-01-15","2023-03-22","2023-08-19",
+            "2023-10-24","2023-11-12","2023-11-27","2023-12-25"
+        ]),
+        "lower_window": [0]*8,
+        "upper_window": [1]*8,
+    })
+
+    forecast_results = []
+    for product in sales_df["product"].unique():
+        pdf = (sales_df[sales_df["product"]==product]
+               [["date","qty_sold"]]
+               .rename(columns={"date":"ds","qty_sold":"y"}))
+        model = Prophet(holidays=ap_holidays, yearly_seasonality=True,
+                        weekly_seasonality=True, daily_seasonality=False,
+                        changepoint_prior_scale=0.05)
+        model.fit(pdf)
+        future   = model.make_future_dataframe(periods=7)
+        forecast = model.predict(future)
+        next7    = forecast.tail(7)[["ds","yhat","yhat_lower","yhat_upper"]]
+        next7["product"] = product
+        next7["yhat"]       = next7["yhat"].clip(lower=0).round(1)
+        next7["yhat_lower"] = next7["yhat_lower"].clip(lower=0).round(1)
+        next7["yhat_upper"] = next7["yhat_upper"].clip(lower=0).round(1)
+        forecast_results.append(next7)
+
+    all_f = pd.concat(forecast_results, ignore_index=True)
+    all_f.to_csv("forecast_output.csv", index=False)
+
+    units        = sales_df.drop_duplicates("product")[["product","unit"]]
+    weekly_order = (all_f.groupby("product")["yhat"].sum()
+                    .round(1).reset_index()
+                    .rename(columns={"yhat":"recommended_order_qty"}))
+    weekly_order = weekly_order.merge(units, on="product")
+    weekly_order["safety_buffer_10pct"] = (weekly_order["recommended_order_qty"]*0.10).round(1)
+    weekly_order["order_with_buffer"]   = (weekly_order["recommended_order_qty"]*1.10).round(1)
+    weekly_order.to_csv("weekly_order.csv", index=False)
+    return all_f, weekly_order
+
+
+# Run auto-generation if files missing
+if not os.path.exists("sales_data.csv"):
+    with st.spinner("Setting up StockSense for the first time... (~2 mins)"):
+        sales_df_gen = generate_data()
+        generate_forecast(sales_df_gen)
+    st.success("Setup complete! Loading your dashboard...")
+    st.rerun()
 
 # ─────────────────────────────────────
 #  PAGE CONFIG
