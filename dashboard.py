@@ -40,7 +40,10 @@ AP_HOLIDAYS = pd.DataFrame({
 #  DEMO DATA GENERATION (unchanged logic, only used in Demo mode)
 # ─────────────────────────────────────
 def generate_demo_data():
-    """Generate sample sales data for the demo store."""
+    """Generate sample sales data for the demo store.
+    Always ends YESTERDAY (relative to whenever this runs), so the AI
+    Forecast page's "next 7 days" lines up with real upcoming dates
+    instead of a date baked in at build time."""
     import random
     random.seed(42)
     np.random.seed(42)
@@ -57,12 +60,15 @@ def generate_demo_data():
         "Potatoes (kg)":        {"base": 50,  "unit": "kg"},
         "Eggs (tray)":          {"base": 25,  "unit": "tray"},
     }
+    # Same month/day each year, as a stand-in for recurring festival demand —
+    # these are approximate, since several Indian festivals actually move
+    # with the lunar calendar year to year.
     festivals = {
         (1, 14): 1.8, (1, 15): 1.6, (3, 25): 1.5, (4, 14): 1.4,
         (8, 19): 1.5, (10, 2): 1.6, (11, 1): 1.7, (11, 12): 1.4, (12, 25): 1.3,
     }
-    start_date = datetime(2023, 1, 1)
-    end_date = datetime(2024, 6, 30)
+    end_date = datetime.combine(datetime.today().date() - timedelta(days=1), datetime.min.time())
+    start_date = end_date - timedelta(days=545)  # about 18 months of history, same span as before
     records = []
     current = start_date
     while current <= end_date:
@@ -127,10 +133,25 @@ def compute_forecast(sales_df, min_history_days=MIN_HISTORY_DAYS):
     return all_f, weekly_order, skipped
 
 
-def load_demo():
-    """Demo data is public/synthetic, so caching it to disk is fine and makes reloads instant."""
+def _demo_is_stale():
+    """True if the cached demo data doesn't end at (today - 1 day) — e.g. the
+    app has been running for a day or more since it last regenerated."""
     if not os.path.exists("sales_data.csv"):
-        with st.spinner("Setting up the demo store for the first time... (~1-2 mins)"):
+        return True
+    try:
+        last = pd.to_datetime(pd.read_csv("sales_data.csv", usecols=["date"])["date"]).max()
+        expected = pd.Timestamp(datetime.today().date() - timedelta(days=1))
+        return last.normalize() != expected
+    except Exception:
+        return True
+
+
+def load_demo():
+    """Demo data is public/synthetic, so caching it to disk is fine and makes
+    reloads instant — but it's regenerated once a day so "next 7 days" in the
+    AI Forecast page always lines up with real upcoming dates."""
+    if _demo_is_stale():
+        with st.spinner("Refreshing the demo store's data... (~1-2 mins)"):
             sales_df_gen = generate_demo_data()
             all_f, weekly_order, _ = compute_forecast(sales_df_gen)
             all_f.to_csv("forecast_output.csv", index=False)
