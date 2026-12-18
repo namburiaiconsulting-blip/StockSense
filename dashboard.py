@@ -183,16 +183,12 @@ st.markdown("""
 # ─────────────────────────────────────
 @st.cache_data
 def load_data():
-    sales    = pd.read_csv("sales_data.csv", parse_dates=["date"])
-    forecast = pd.read_csv("forecast_output.csv", parse_dates=["ds"])
-    orders   = pd.read_csv("weekly_order.csv")
+    sales = pd.read_csv("sales_data.csv")
+    sales["date"] = pd.to_datetime(sales["date"], errors="coerce")
+    forecast = pd.read_csv("forecast_output.csv")
+    forecast["ds"] = pd.to_datetime(forecast["ds"], errors="coerce")
+    orders = pd.read_csv("weekly_order.csv")
     return sales, forecast, orders
-
-try:
-    sales_df, forecast_df, orders_df = load_data()
-    data_ok = True
-except FileNotFoundError:
-    data_ok = False
 
 
 # ─────────────────────────────────────
